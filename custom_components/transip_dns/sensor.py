@@ -1,11 +1,14 @@
 """Sensor platform for the TransIP Dynamic DNS integration."""
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceEntryType
-from homeassistant.helpers.entity import DeviceInfo, EntityCategory
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -26,6 +29,12 @@ async def async_setup_entry(
     """Set up sensors for each configured DNS record plus the external IPs."""
     coordinator: TransipDnsCoordinator = hass.data[DOMAIN][entry.entry_id]
 
+    # The domain devices link to the account device by its registry id, so that
+    # one has to exist before the first of them is added.
+    hub_device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, **_hub_device_fields(entry)
+    )
+
     entities: list[SensorEntity] = [
         ExternalIpSensor(coordinator, entry, "ipv4"),
         ExternalIpSensor(coordinator, entry, "ipv6"),
@@ -40,14 +49,15 @@ async def async_setup_entry(
                 rec[CONF_DOMAIN_NAME],
                 rec[CONF_RECORD_NAME],
                 rec[CONF_RECORD_TYPE],
+                hub_device.id,
             )
         )
     async_add_entities(entities)
 
 
-def _hub_device_info(entry: ConfigEntry) -> DeviceInfo:
+def _hub_device_fields(entry: ConfigEntry) -> dict[str, Any]:
     """Device representing the TransIP account itself (holds the IP sensors)."""
-    return DeviceInfo(
+    return dict(
         identifiers={(DOMAIN, entry.entry_id)},
         name=f"TransIP DNS ({entry.data.get('login', entry.title)})",
         manufacturer="TransIP",
@@ -55,7 +65,14 @@ def _hub_device_info(entry: ConfigEntry) -> DeviceInfo:
     )
 
 
-def _domain_device_info(entry: ConfigEntry, domain: str) -> DeviceInfo:
+def _hub_device_info(entry: ConfigEntry) -> DeviceInfo:
+    """Device info of the account device, for the entities that sit on it."""
+    return DeviceInfo(**_hub_device_fields(entry))
+
+
+def _domain_device_info(
+    entry: ConfigEntry, domain: str, hub_device_id: str
+) -> DeviceInfo:
     """Device representing a single managed domain - one row per domain."""
     return DeviceInfo(
         identifiers={(DOMAIN, f"{entry.entry_id}_{domain}")},
@@ -63,7 +80,7 @@ def _domain_device_info(entry: ConfigEntry, domain: str) -> DeviceInfo:
         manufacturer="TransIP",
         model="Dynamic DNS domain",
         entry_type=DeviceEntryType.SERVICE,
-        via_device=(DOMAIN, entry.entry_id),
+        via_device_id=hub_device_id,
     )
 
 
@@ -146,6 +163,7 @@ class DnsRecordSensor(CoordinatorEntity[TransipDnsCoordinator], SensorEntity):
         domain: str,
         name: str,
         record_type: str,
+        hub_device_id: str,
     ) -> None:
         super().__init__(coordinator)
         self._domain = domain
@@ -154,7 +172,7 @@ class DnsRecordSensor(CoordinatorEntity[TransipDnsCoordinator], SensorEntity):
         self._key = _record_key(domain, name, record_type)
         self._attr_unique_id = f"{entry.entry_id}_{self._key}"
         self._attr_name = f"{name} ({record_type})" if name != "@" else record_type
-        self._attr_device_info = _domain_device_info(entry, domain)
+        self._attr_device_info = _domain_device_info(entry, domain, hub_device_id)
 
     @property
     def _record(self) -> dict | None:

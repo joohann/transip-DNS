@@ -107,7 +107,7 @@ Open them with the gear on the integration page. With the panel switched on, tha
 | Panel | off | replaces the options dialog with the panel |
 | Panel in sidebar | off | the panel stays reachable from the gear either way |
 
-The panel needs Home Assistant **2026.10 or later**, which is when the frontend started honouring `config_panel_domain`. Everything else works on older versions.
+The panel needs Home Assistant **2026.10 or later**, which is when the frontend started honouring `config_panel_domain`. Everything else works from **2026.8** onwards.
 
 ## Entities
 

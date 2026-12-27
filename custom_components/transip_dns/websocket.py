@@ -157,7 +157,7 @@ def ws_set_records(
 ) -> None:
     """Replace the record list. The entry reloads itself afterwards."""
     try:
-        entry, _coordinator = _coordinator(hass, msg.get("entry_id"))
+        entry, _ = _coordinator(hass, msg.get("entry_id"))
     except LookupError as err:
         _handle_lookup_error(connection, msg["id"], err)
         return
@@ -188,7 +188,7 @@ def ws_set_options(
 ) -> None:
     """Store a partial options update. The entry reloads itself afterwards."""
     try:
-        entry, _coordinator = _coordinator(hass, msg.get("entry_id"))
+        entry, _ = _coordinator(hass, msg.get("entry_id"))
     except LookupError as err:
         _handle_lookup_error(connection, msg["id"], err)
         return

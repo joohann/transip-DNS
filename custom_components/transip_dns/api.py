@@ -6,6 +6,8 @@ a Key Pair (login + RSA private key) and reading/patching DNS entries.
 from __future__ import annotations
 
 import base64
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 import json
 import logging
 import secrets
@@ -108,7 +110,7 @@ class TransIPClient:
                         f"Authentication failed ({resp.status}): {text}"
                     )
                 data = json.loads(text) if text else {}
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             raise TransIPAuthError(f"Error contacting TransIP API: {err}") from err
 
         token = data.get("token")
@@ -116,18 +118,31 @@ class TransIPClient:
             raise TransIPAuthError("TransIP API did not return an access token")
         return token
 
+    @asynccontextmanager
+    async def _request(
+        self, method: str, url: str, **kwargs: Any
+    ) -> AsyncIterator[aiohttp.ClientResponse]:
+        """Send a request; connection problems surface as TransIPApiError."""
+        try:
+            async with self._session.request(method, url, **kwargs) as resp:
+                yield resp
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            raise TransIPApiError(
+                f"Error contacting TransIP API: {err or type(err).__name__}"
+            ) from err
+
     async def async_test_token(self, token: str) -> bool:
         """Verify a token works by calling the api-test endpoint."""
-        async with self._session.get(
-            f"{API_BASE_URL}{API_TEST_PATH}",
+        async with self._request(
+            "GET", f"{API_BASE_URL}{API_TEST_PATH}",
             headers=_auth_headers(token),
         ) as resp:
             return resp.status == 200
 
     async def async_list_domains(self, token: str) -> list[str]:
         """Return the names of all domains in this TransIP account."""
-        async with self._session.get(
-            f"{API_BASE_URL}/domains", headers=_auth_headers(token)
+        async with self._request(
+            "GET", f"{API_BASE_URL}/domains", headers=_auth_headers(token)
         ) as resp:
             text = await resp.text()
             if resp.status != 200:
@@ -140,7 +155,7 @@ class TransIPClient:
     ) -> list[dict[str, Any]]:
         """Return all DNS entries for a domain."""
         url = f"{API_BASE_URL}{API_DNS_PATH.format(domain=domain)}"
-        async with self._session.get(url, headers=_auth_headers(token)) as resp:
+        async with self._request("GET", url, headers=_auth_headers(token)) as resp:
             text = await resp.text()
             if resp.status != 200:
                 raise TransIPApiError(
@@ -156,7 +171,8 @@ class TransIPClient:
         """Update the content of a single existing DNS entry."""
         url = f"{API_BASE_URL}{API_DNS_PATH.format(domain=domain)}"
         body = json.dumps({"dnsEntry": dns_entry}).encode("utf-8")
-        async with self._session.patch(
+        async with self._request(
+            "PATCH",
             url,
             data=body,
             headers={**_auth_headers(token), "Content-Type": "application/json"},

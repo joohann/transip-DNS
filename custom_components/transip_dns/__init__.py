@@ -30,7 +30,7 @@ from .const import (
     SERVICE_REFRESH,
     SERVICE_SET_PANEL_ENABLED,
 )
-from .coordinator import TransipDnsCoordinator
+from .coordinator import TransipDnsCoordinator, async_remove_history
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,7 +42,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up TransIP Dynamic DNS from a config entry."""
     coordinator = TransipDnsCoordinator(hass, entry)
     await coordinator.async_load_history()
-    await coordinator.async_config_entry_first_refresh()
+    # Not async_config_entry_first_refresh: that aborts the setup when the
+    # check fails, and with the panel replacing the options dialog there would
+    # be no way left to correct the setting that made it fail. The coordinator
+    # reports the failure and keeps retrying on its own interval.
+    await coordinator.async_refresh()
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
 
@@ -71,7 +75,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Drop the panel once the last account is gone."""
+    """Drop the stored history, and the panel once the last account is gone."""
+    await async_remove_history(hass, entry.entry_id)
     _async_sync_panel(hass)
 
 

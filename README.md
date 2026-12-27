@@ -163,4 +163,11 @@ cd custom_components/transip_dns/tests && python3 -m unittest discover
 python3 custom_components/transip_dns/tools/i18n_check.py
 ```
 
+The tests in the repository root run the integration inside a real Home Assistant, with only the TransIP API faked:
+
+```bash
+pip install pytest-homeassistant-custom-component
+pytest tests -o asyncio_mode=auto
+```
+
 `tests/panel-harness.html` runs the panel against a mocked Home Assistant with a stand-in sidebar, and `tests/mockup-macbook.html` puts that harness inside the laptop photo. Serve the integration folder over HTTP and open them; ES modules do not load over `file://`.

@@ -2,6 +2,9 @@ const BASE = new URL(".", import.meta.url).href;
 const FALLBACK_LANGUAGE = "en";
 const POLL_INTERVAL = 30000;
 const RELOAD_DELAY = 1200;
+// Saving reloads the entry, which includes a full check; how often to ask again
+// (every RELOAD_DELAY) before showing that it is not back yet.
+const RELOAD_ATTEMPTS = 25;
 const INTEGRATION_PATH = "/config/integrations/integration/transip_dns";
 
 const WS = {
@@ -364,7 +367,7 @@ class TransipDnsPanel extends HTMLElement {
     return this._hass.callWS({ entry_id: this._entryId, ...message });
   }
 
-  async _loadInfo() {
+  async _loadInfo(retries = 0) {
     // A plain (re)load clears a stale "saved" notice; during a mutation the
     // notice belongs to what is being saved, so it is kept.
     if (!this._busy) this._notice = null;
@@ -372,6 +375,10 @@ class TransipDnsPanel extends HTMLElement {
       this._info = await this._call({ type: WS.info });
       this._error = null;
     } catch (err) {
+      if (retries > 0 && err?.code === "entry_not_loaded") {
+        await new Promise((resolve) => setTimeout(resolve, RELOAD_DELAY));
+        return this._loadInfo(retries - 1);
+      }
       this._error = err?.message || String(err);
     }
     this._render();
@@ -396,7 +403,7 @@ class TransipDnsPanel extends HTMLElement {
       this._error = null;
       this._notice = notice ? this.t(notice) : null;
       await new Promise((resolve) => setTimeout(resolve, RELOAD_DELAY));
-      await this._loadInfo();
+      await this._loadInfo(RELOAD_ATTEMPTS);
     } catch (err) {
       this._error = err?.message || String(err);
       this._notice = null;

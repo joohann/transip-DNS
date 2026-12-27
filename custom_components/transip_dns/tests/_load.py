@@ -23,7 +23,7 @@ def load() -> types.ModuleType:
     package.__path__ = [str(ROOT)]
     sys.modules[PACKAGE] = package
 
-    for name in ("const", "history", "panel_data"):
+    for name in ("const", "history", "panel_data", "texts"):
         spec = importlib.util.spec_from_file_location(
             f"{PACKAGE}.{name}", ROOT / f"{name}.py"
         )

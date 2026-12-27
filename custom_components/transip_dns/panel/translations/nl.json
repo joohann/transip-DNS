@@ -55,5 +55,8 @@
   "was": "was {ip}",
   "no_records_short": "nog niets ingesteld",
   "edit": "Bewerken",
-  "save_record": "Record opslaan"
+  "save_record": "Record opslaan",
+  "notification_title": "{name} bijgewerkt",
+  "notification_message": "{record} ({type}) is bijgewerkt naar {new_ip}",
+  "notification_message_was": "{record} ({type}) is bijgewerkt naar {new_ip} (was {old_ip})"
 }

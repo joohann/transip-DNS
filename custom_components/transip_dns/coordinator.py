@@ -1,8 +1,10 @@
 """Data update coordinator for the TransIP Dynamic DNS integration."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 from homeassistant.components import persistent_notification
@@ -33,8 +35,10 @@ from .const import (
     DOMAIN,
     EVENT_DNS_UPDATED,
     HISTORY_LENGTH,
+    INTEGRATION_NAME,
     IPV4_LOOKUP_URLS,
     IPV6_LOOKUP_URLS,
+    PANEL_FOLDER,
     STATUS_ERROR,
     STATUS_NOT_FOUND,
     STATUS_OK,
@@ -43,12 +47,18 @@ from .const import (
     STORAGE_VERSION,
 )
 from .panel_data import record_key
+from .texts import Texts
 
 _LOGGER = logging.getLogger(__name__)
 
 # Kept for the sensor platform, which imported this name before the key
 # moved to panel_data.
 _record_key = record_key
+
+# Which address a record type holds.
+ADDRESS_FAMILY = {"A": "IPv4", "AAAA": "IPv6"}
+
+TRANSLATIONS = Path(__file__).parent / PANEL_FOLDER / "translations"
 
 
 def _history_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
@@ -111,9 +121,15 @@ class TransipDnsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Notify the user that a DNS record was updated, per options."""
         options = self.entry.options
         record_label = f"{name}.{domain}" if name != "@" else domain
+        texts = await self.hass.async_add_executor_job(
+            Texts.load, TRANSLATIONS, self.hass.config.language
+        )
+        title = texts.t("notification_title", name=INTEGRATION_NAME)
+        values = {"record": record_label, "type": rtype, "new_ip": new_ip}
         message = (
-            f"{record_label} ({rtype}) is bijgewerkt naar {new_ip}"
-            + (f" (was {old_ip})" if old_ip else "")
+            texts.t("notification_message_was", old_ip=old_ip, **values)
+            if old_ip
+            else texts.t("notification_message", **values)
         )
 
         if options.get(CONF_NOTIFY_EVENT, DEFAULT_NOTIFY_EVENT):
@@ -132,7 +148,7 @@ class TransipDnsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             persistent_notification.async_create(
                 self.hass,
                 message,
-                title="TransIP DNS bijgewerkt",
+                title=title,
                 notification_id=f"{DOMAIN}_{record_key(domain, name, rtype)}",
             )
 
@@ -141,12 +157,12 @@ class TransipDnsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self.hass.services.async_call(
                     "notify",
                     target,
-                    {"message": message, "title": "TransIP DNS bijgewerkt"},
+                    {"message": message, "title": title},
                     blocking=False,
                 )
             except Exception as err:  # noqa: BLE001 - one bad target shouldn't break the rest
                 _LOGGER.warning(
-                    "Kon geen notificatie sturen via notify.%s: %s", target, err
+                    "Could not send a notification through notify.%s: %s", target, err
                 )
 
     async def _async_lookup_ip(self, urls: list[str]) -> str | None:
@@ -186,28 +202,27 @@ class TransipDnsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         records = self.records
         now = dt_util.utcnow().isoformat()
 
+        # Both families are always looked up, so the address sensors work no
+        # matter which record types are configured.
+        ipv4, ipv6 = await asyncio.gather(
+            self._async_lookup_ip(IPV4_LOOKUP_URLS),
+            self._async_lookup_ip(IPV6_LOOKUP_URLS),
+        )
+        addresses = {"A": ipv4, "AAAA": ipv6}
+        if self._track_ips(ipv4, ipv6, now):
+            await self._async_save_history()
+
         if not records:
             # Without records we still report the external IP, so the sensors
             # stay useful for anyone who only wants to watch their IP.
-            ipv4 = await self._async_lookup_ip(IPV4_LOOKUP_URLS)
-            ipv6 = await self._async_lookup_ip(IPV6_LOOKUP_URLS)
-            if self._track_ips(ipv4, ipv6, now):
-                await self._async_save_history()
             return self._with_history(ipv4, ipv6, {})
 
-        needs_v4 = any(r[CONF_RECORD_TYPE] == "A" for r in records)
-        needs_v6 = any(r[CONF_RECORD_TYPE] == "AAAA" for r in records)
-
-        ipv4 = await self._async_lookup_ip(IPV4_LOOKUP_URLS) if needs_v4 else None
-        ipv6 = await self._async_lookup_ip(IPV6_LOOKUP_URLS) if needs_v6 else None
-
-        if needs_v4 and not ipv4:
-            raise UpdateFailed("Could not determine external IPv4 address")
-        if needs_v6 and not ipv6:
-            raise UpdateFailed("Could not determine external IPv6 address")
-
-        if self._track_ips(ipv4, ipv6, now):
-            await self._async_save_history()
+        # One missing family only affects its own records; with none of the
+        # needed addresses known there is nothing left to do.
+        needed = {r[CONF_RECORD_TYPE] for r in records}
+        if not any(addresses[rtype] for rtype in needed):
+            families = " or ".join(ADDRESS_FAMILY[rtype] for rtype in sorted(needed))
+            raise UpdateFailed(f"Could not determine external {families} address")
 
         try:
             token = await self.client.async_get_token()
@@ -242,7 +257,7 @@ class TransipDnsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 name = rec[CONF_RECORD_NAME]
                 rtype = rec[CONF_RECORD_TYPE]
                 key = record_key(domain, name, rtype)
-                desired_ip = ipv4 if rtype == "A" else ipv6
+                desired_ip = addresses[rtype]
 
                 match = next(
                     (e for e in entries if e.get("name") == name and e.get("type") == rtype),
@@ -264,6 +279,18 @@ class TransipDnsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         "type": rtype,
                         "ip": desired_ip,
                         "status": STATUS_NOT_FOUND,
+                    }
+                    continue
+
+                if desired_ip is None:
+                    # Leave the record alone and say why; the others go on.
+                    results[key] = {
+                        "domain": domain,
+                        "name": name,
+                        "type": rtype,
+                        "ip": match.get("content"),
+                        "status": STATUS_ERROR,
+                        "error": f"Could not determine external {ADDRESS_FAMILY[rtype]} address",
                     }
                     continue
 

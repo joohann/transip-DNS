@@ -4,7 +4,7 @@
     python3 tools/i18n_check.py            # report
     python3 tools/i18n_check.py --new de   # write an empty de.json
 
-English is the source language: every key used in the panel must exist in
+English is the source language: every key used must exist in
 en.json, and every other language is measured against it.
 """
 from __future__ import annotations
@@ -32,6 +32,9 @@ def used_keys() -> set[str]:
     source = PANEL_JS.read_text()
     keys = set(KEY_PATTERN.findall(source))
     keys.update(NOTICE_PATTERN.findall(source))
+    # Notifications are sent from Python, out of the same files.
+    for module in ROOT.glob("*.py"):
+        keys.update(KEY_PATTERN.findall(module.read_text()))
     for pair in TERNARY_PATTERN.findall(source):
         keys.update(pair)
     # Keys built from a template literal, e.g. t(`status_${status}`): the
@@ -61,7 +64,7 @@ def report() -> int:
     missing_in_base = sorted(used - base.keys())
     if missing_in_base:
         problems += len(missing_in_base)
-        print(f"{BASE_LANGUAGE}.json is missing {len(missing_in_base)} key(s) used by the panel:")
+        print(f"{BASE_LANGUAGE}.json is missing {len(missing_in_base)} key(s) in use:")
         for key in missing_in_base:
             print(f"  - {key}")
 

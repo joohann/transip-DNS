@@ -55,5 +55,8 @@
   "was": "was {ip}",
   "no_records_short": "none configured",
   "edit": "Edit",
-  "save_record": "Save record"
+  "save_record": "Save record",
+  "notification_title": "{name} updated",
+  "notification_message": "{record} ({type}) was updated to {new_ip}",
+  "notification_message_was": "{record} ({type}) was updated to {new_ip} (was {old_ip})"
 }

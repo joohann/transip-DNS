@@ -5,8 +5,8 @@ from typing import Any
 
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -52,7 +52,34 @@ async def async_setup_entry(
                 hub_device.id,
             )
         )
+    _async_remove_stale(
+        hass,
+        entry,
+        {entity.unique_id for entity in entities},
+        {rec[CONF_DOMAIN_NAME] for rec in coordinator.records},
+    )
     async_add_entities(entities)
+
+
+@callback
+def _async_remove_stale(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    unique_ids: set[str | None],
+    domains: set[str],
+) -> None:
+    """Drop the sensors and domain devices of records that were removed."""
+    entity_registry = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if entity.unique_id not in unique_ids:
+            entity_registry.async_remove(entity.entity_id)
+
+    wanted = {(DOMAIN, entry.entry_id)}
+    wanted.update((DOMAIN, f"{entry.entry_id}_{domain}") for domain in domains)
+    device_registry = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id):
+        if not device.identifiers & wanted:
+            device_registry.async_remove_device(device.id)
 
 
 def _hub_device_fields(entry: ConfigEntry) -> dict[str, Any]:
